@@ -152,6 +152,7 @@ export const getDefaultSettings = () => ({
     exportDefaultPath: '' as string,  // 全局保存文档位置（支持sprig语法）
     exportLastPath: '' as string,  // 上次保存的路径
     exportLastNotebook: '' as string,  // 上次保存的笔记本ID
+    exportOpenAfterSave: true,  // 保存后是否打开笔记
 
     // 会话自动重命名设置
     autoRenameSession: false as boolean,  // 是否启用会话自动重命名

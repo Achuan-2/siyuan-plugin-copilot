@@ -2188,6 +2188,7 @@
     let saveDialogNotebooks: any[] = []; // 保存对话框中的笔记本列表
     let saveMessageIndex: number | null = null; // 要保存的单个消息索引（null表示保存整个会话）
     let openAfterSave = true; // 保存后是否打开笔记
+    let openAfterSavePreferenceWrite = Promise.resolve();
 
     // 订阅设置变化
     let unsubscribe: () => void;
@@ -10713,7 +10714,21 @@
         savePathSearchResults = [];
         showSavePathDropdown = false;
 
+        await openAfterSavePreferenceWrite;
+        openAfterSave = settings.exportOpenAfterSave ?? true;
         isSaveToNoteDialogOpen = true;
+    }
+
+    function setOpenAfterSave(checked: boolean) {
+        openAfterSave = checked;
+        // 上次写入完成后再读取设置基线，快速切换时也会保存最后一次选择。
+        openAfterSavePreferenceWrite = openAfterSavePreferenceWrite.then(async () => {
+            const updatedSettings = cloneSettings(settings);
+            updatedSettings.exportOpenAfterSave = checked;
+            await plugin.saveSettings(updatedSettings);
+        }).catch(error => {
+            console.error('Save open-after-save preference error:', error);
+        });
     }
 
     function closeSaveToNoteDialog() {
@@ -10872,6 +10887,7 @@
             return;
         }
 
+        const shouldOpenNote = openAfterSave;
         try {
             // 生成文档名称
             let docName = saveDocumentName.trim();
@@ -10983,7 +10999,7 @@
             closeSaveToNoteDialog();
 
             // 如果选择了保存后打开笔记，则打开文档
-            if (openAfterSave && docId) {
+            if (shouldOpenNote && docId) {
                 try {
                     await openBlock(docId);
                 } catch (error) {
@@ -17199,7 +17215,12 @@
 
             <div class="save-to-note-dialog__footer">
                 <label class="save-to-note-dialog__footer-option">
-                    <input type="checkbox" class="b3-switch" bind:checked={openAfterSave} />
+                    <input
+                        type="checkbox"
+                        class="b3-switch"
+                        checked={openAfterSave}
+                        on:change={event => setOpenAfterSave(event.currentTarget.checked)}
+                    />
                     <span>{i18n('aiSidebarSessionSaveToNoteOpenAfterSave')}</span>
                 </label>
                 <div class="save-to-note-dialog__footer-buttons">
