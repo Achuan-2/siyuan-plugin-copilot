@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { floatingLayer, containsFloatingTarget } from '../utils/floatingLayer';
+    import { floatingLayer, containsFloatingTarget, positionFloatingDropdown } from '../utils/floatingLayer';
     import { createEventDispatcher, onDestroy, onMount } from 'svelte';
     import { pushMsg } from '../api';
     import { i18n, tf, getCurrentLanguage } from '../utils/i18n';
@@ -269,44 +269,10 @@
         }
     }
 
-    function manageSessionDropdown(node: HTMLDivElement) {
-        const margin = 8;
-        const gap = 4;
-        let destroyed = false;
-        const updatePosition = () => {
-            const rect = buttonElement.getBoundingClientRect();
-            const { clientWidth: viewportWidth, clientHeight: viewportHeight } = document.documentElement;
-            const upperEdge = Math.min(rect.top - gap, viewportHeight - margin);
-            const lowerEdge = Math.max(rect.bottom + gap, margin);
-            const above = upperEdge - margin;
-            const below = viewportHeight - margin - lowerEdge;
-            const opensUp = above > below;
-
-            node.style.top = opensUp ? 'auto' : `${lowerEdge}px`;
-            node.style.bottom = opensUp ? `${viewportHeight - upperEdge}px` : 'auto';
-            node.style.maxHeight = `min(60vh, ${Math.max(0, above, below)}px)`;
-
-            const width = node.getBoundingClientRect().width;
-            node.style.left = `${Math.max(margin, Math.min(rect.right - width, viewportWidth - width - margin))}px`;
-        };
-        const resizeObserver = new ResizeObserver(updatePosition);
-
-        // 等待按钮绑定和浮层挂到 body 后，再按视口定位。
-        queueMicrotask(() => {
-            if (destroyed) return;
-            updatePosition();
-            resizeObserver.observe(buttonElement);
-            const sidebar = buttonElement.closest('.ai-sidebar');
-            if (sidebar) resizeObserver.observe(sidebar);
-            window.addEventListener('resize', updatePosition);
-            document.addEventListener('click', closeOnOutsideClick);
-        });
-
+    function dismissSessionDropdownOnOutsideClick() {
+        document.addEventListener('click', closeOnOutsideClick);
         return {
             destroy() {
-                destroyed = true;
-                resizeObserver.disconnect();
-                window.removeEventListener('resize', updatePosition);
                 document.removeEventListener('click', closeOnOutsideClick);
             },
         };
@@ -530,7 +496,8 @@
         <div
             class="session-manager__dropdown"
             use:floatingLayer
-            use:manageSessionDropdown
+            use:positionFloatingDropdown={() => buttonElement}
+            use:dismissSessionDropdownOnOutsideClick
         >
             <div class="session-manager__header">
                 <div class="session-manager__categories" role="group" aria-label={i18n('aiSidebarSessionHistory')}>
@@ -819,7 +786,7 @@
         box-shadow: var(--b3-dialog-shadow);
         box-sizing: border-box;
         width: min(320px, calc(100% - 16px));
-        max-height: 60vh;
+        max-height: min(60vh, var(--copilot-dropdown-available-height, 60vh));
         overflow: hidden;
         display: flex;
         flex-direction: column;

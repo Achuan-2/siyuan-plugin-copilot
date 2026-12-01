@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { floatingLayer } from './utils/floatingLayer';
+    import { containsFloatingTarget, floatingLayer, positionFloatingDropdown } from './utils/floatingLayer';
     import { appendToolRound, createToolRound } from './utils/agentContext';
     import {
         createChatSessionId, diffSessionMetadata, mergeSessionMetadata, hasGeneratedSessionImages, resolveChatSessionMode,
@@ -795,6 +795,8 @@
     let prompts: Prompt[] = [];
     let isPromptManagerOpen = false;
     let isPromptSelectorOpen = false;
+    let promptSelectorButton: HTMLButtonElement;
+    let promptSelector: HTMLDivElement;
     let editingPrompt: Prompt | null = null;
     let newPromptTitle = '';
     let newPromptContent = '';
@@ -11068,12 +11070,27 @@
         }
     }
 
-    async function togglePromptSelector() {
+    async function togglePromptSelector(event: MouseEvent) {
         const shouldOpen = !isPromptSelectorOpen;
         if (shouldOpen) {
             await loadPrompts();
         }
         isPromptSelectorOpen = shouldOpen;
+        if (shouldOpen && event.detail === 0) {
+            await tick();
+            // 移到 body 后再聚焦，避免重新挂载时丢失焦点。
+            queueMicrotask(() => {
+                promptSelector?.querySelector<HTMLButtonElement>('.ai-sidebar__prompt-item--new')?.focus({ preventScroll: true });
+            });
+        }
+    }
+
+    function handlePromptSelectorKeydown(event: KeyboardEvent) {
+        if (event.key !== 'Escape' || event.isComposing || event.repeat || !isPromptSelectorOpen) return;
+        event.preventDefault();
+        event.stopPropagation();
+        isPromptSelectorOpen = false;
+        promptSelectorButton.focus({ preventScroll: true });
     }
 
     async function handlePromptsUpdated(event: Event) {
@@ -11438,20 +11455,9 @@
             document.removeEventListener('click', closeWebAppMenuOnOutsideClick);
         }
 
-        if (isPromptSelectorOpen) {
-            const selector = document.querySelector('.ai-sidebar__prompt-selector');
-            const buttons = document.querySelectorAll('.ai-sidebar__prompt-actions button');
-
-            let clickedButton = false;
-            buttons.forEach(button => {
-                if (button.contains(target)) {
-                    clickedButton = true;
-                }
-            });
-
-            if (selector && !selector.contains(target) && !clickedButton) {
-                isPromptSelectorOpen = false;
-            }
+        if (isPromptSelectorOpen && promptSelector &&
+            !containsFloatingTarget(promptSelector, target) && !promptSelectorButton?.contains(target)) {
+            isPromptSelectorOpen = false;
         }
 
         // 关闭图片查看器
@@ -16378,8 +16384,11 @@
                 </button>
                 <div class="ai-sidebar__prompt-actions">
                     <button
+                        bind:this={promptSelectorButton}
                         class="b3-button b3-button--text"
                         on:click={togglePromptSelector}
+                        on:keydown={handlePromptSelectorKeydown}
+                        aria-expanded={isPromptSelectorOpen}
                         title={i18n('aiSidebarPromptTitle')}
                     >
                         <svg class="b3-button__icon"><use xlink:href="#iconQuote"></use></svg>
@@ -16481,7 +16490,15 @@
 
         <!-- 提示词选择器下拉菜单 -->
         {#if isPromptSelectorOpen}
-            <div class="ai-sidebar__prompt-selector">
+            <div
+                class="ai-sidebar__prompt-selector"
+                role="group"
+                aria-label={i18n('aiSidebarPromptTitle')}
+                bind:this={promptSelector}
+                use:floatingLayer
+                use:positionFloatingDropdown={() => promptSelectorButton}
+                on:keydown={handlePromptSelectorKeydown}
+            >
                 <div
                     class="ai-sidebar__prompt-list"
                     class:ai-sidebar__prompt-list--drag-over-end={promptDropAtEnd}
@@ -18755,17 +18772,16 @@
 
     // 提示词选择器样式
     .ai-sidebar__prompt-selector {
-        position: absolute;
-        bottom: 100%;
-        left: 0;
-        right: 0;
+        position: fixed;
+        box-sizing: border-box;
+        width: min(320px, calc(100% - 16px));
         background: var(--b3-theme-background);
         border: 1px solid var(--b3-border-color);
-        border-radius: 6px;
-        box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.1);
-        max-height: 300px;
+        border-radius: 8px;
+        box-shadow: var(--b3-dialog-shadow);
+        max-height: min(300px, var(--copilot-dropdown-available-height, 300px));
         overflow-y: auto;
-        margin-bottom: 8px;
+        overscroll-behavior-y: contain;
         z-index: 10;
     }
 

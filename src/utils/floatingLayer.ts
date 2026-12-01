@@ -73,3 +73,50 @@ export function floatingLayer(node: HTMLElement) {
         },
     };
 }
+
+/** 将下拉列表对齐到按钮，按视口中较宽裕的一侧展开。 */
+export function positionFloatingDropdown(node: HTMLElement, getAnchor: () => HTMLElement) {
+    const document = node.ownerDocument;
+    const window = document.defaultView;
+    if (!window) return;
+
+    const margin = 8;
+    const gap = 4;
+    let destroyed = false;
+    const updatePosition = () => {
+        const rect = getAnchor().getBoundingClientRect();
+        const { clientWidth: viewportWidth, clientHeight: viewportHeight } = document.documentElement;
+        const upperEdge = Math.min(rect.top - gap, viewportHeight - margin);
+        const lowerEdge = Math.max(rect.bottom + gap, margin);
+        const above = upperEdge - margin;
+        const below = viewportHeight - margin - lowerEdge;
+        const opensUp = above > below;
+
+        node.style.top = opensUp ? 'auto' : `${lowerEdge}px`;
+        node.style.bottom = opensUp ? `${viewportHeight - upperEdge}px` : 'auto';
+        node.style.setProperty('--copilot-dropdown-available-height', `${Math.max(0, above, below)}px`);
+
+        const width = node.getBoundingClientRect().width;
+        node.style.left = `${Math.max(margin, Math.min(rect.right - width, viewportWidth - width - margin))}px`;
+    };
+    const resizeObserver = new window.ResizeObserver(updatePosition);
+
+    // 等待按钮绑定和浮层挂到 body 后，再按视口定位。
+    queueMicrotask(() => {
+        if (destroyed) return;
+        const anchor = getAnchor();
+        updatePosition();
+        resizeObserver.observe(anchor);
+        const sidebar = anchor.closest('.ai-sidebar');
+        if (sidebar) resizeObserver.observe(sidebar);
+        window.addEventListener('resize', updatePosition);
+    });
+
+    return {
+        destroy() {
+            destroyed = true;
+            resizeObserver.disconnect();
+            window.removeEventListener('resize', updatePosition);
+        },
+    };
+}
