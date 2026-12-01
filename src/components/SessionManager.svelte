@@ -1,6 +1,6 @@
 <script lang="ts">
     import { floatingLayer, containsFloatingTarget } from '../utils/floatingLayer';
-    import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+    import { createEventDispatcher, onDestroy, onMount } from 'svelte';
     import { pushMsg } from '../api';
     import { i18n, tf, getCurrentLanguage } from '../utils/i18n';
     import { resolveChatSessionMode, type ChatSessionMode } from '../utils/sessionState';
@@ -16,12 +16,8 @@
 
     const dispatch = createEventDispatcher();
 
-    // 下拉菜单位置
-    let dropdownTop = 0;
-    let dropdownLeft = 0;
     let buttonElement: HTMLButtonElement;
     let managerElement: HTMLElement;
-    let dropdownElement: HTMLDivElement;
 
     interface ChatSession {
         id: string;
@@ -47,7 +43,6 @@
         activeCategory = category;
         selectedSessionIds = new Set();
         closeContextMenu();
-        void updateDropdownPosition();
     }
 
     function handleSessionStatus(event: Event) {
@@ -274,40 +269,47 @@
         }
     }
 
-    // 计算下拉菜单位置
-    async function updateDropdownPosition() {
-        if (!buttonElement || !isOpen) return;
+    function manageSessionDropdown(node: HTMLDivElement) {
+        const margin = 8;
+        const gap = 4;
+        let destroyed = false;
+        const updatePosition = () => {
+            const rect = buttonElement.getBoundingClientRect();
+            const { clientWidth: viewportWidth, clientHeight: viewportHeight } = document.documentElement;
+            const upperEdge = Math.min(rect.top - gap, viewportHeight - margin);
+            const lowerEdge = Math.max(rect.bottom + gap, margin);
+            const above = upperEdge - margin;
+            const below = viewportHeight - margin - lowerEdge;
+            const opensUp = above > below;
 
-        await tick();
+            node.style.top = opensUp ? 'auto' : `${lowerEdge}px`;
+            node.style.bottom = opensUp ? `${viewportHeight - upperEdge}px` : 'auto';
+            node.style.maxHeight = `min(60vh, ${Math.max(0, above, below)}px)`;
 
-        const rect = buttonElement.getBoundingClientRect();
-        const dropdownWidth = dropdownElement?.offsetWidth || 320;
-        const dropdownHeight = dropdownElement?.offsetHeight || 400;
+            const width = node.getBoundingClientRect().width;
+            node.style.left = `${Math.max(margin, Math.min(rect.right - width, viewportWidth - width - margin))}px`;
+        };
+        const resizeObserver = new ResizeObserver(updatePosition);
 
-        // 计算垂直位置
-        const spaceBelow = window.innerHeight - rect.bottom;
-        const spaceAbove = rect.top;
+        // 等待按钮绑定和浮层挂到 body 后，再按视口定位。
+        queueMicrotask(() => {
+            if (destroyed) return;
+            updatePosition();
+            resizeObserver.observe(buttonElement);
+            const sidebar = buttonElement.closest('.ai-sidebar');
+            if (sidebar) resizeObserver.observe(sidebar);
+            window.addEventListener('resize', updatePosition);
+            document.addEventListener('click', closeOnOutsideClick);
+        });
 
-        if (spaceBelow >= dropdownHeight || spaceBelow >= spaceAbove) {
-            // 显示在按钮下方
-            dropdownTop = rect.bottom + 4;
-        } else {
-            // 显示在按钮上方
-            dropdownTop = rect.top - dropdownHeight - 4;
-        }
-
-        // 计算水平位置（右对齐）
-        dropdownLeft = rect.right - dropdownWidth;
-
-        // 确保下拉菜单不会超出视口左边界
-        if (dropdownLeft < 8) {
-            dropdownLeft = 8;
-        }
-
-        // 确保下拉菜单不会超出视口右边界
-        if (dropdownLeft + dropdownWidth > window.innerWidth - 8) {
-            dropdownLeft = window.innerWidth - dropdownWidth - 8;
-        }
+        return {
+            destroy() {
+                destroyed = true;
+                resizeObserver.disconnect();
+                window.removeEventListener('resize', updatePosition);
+                document.removeEventListener('click', closeOnOutsideClick);
+            },
+        };
     }
 
     $: if (isOpen) {
@@ -317,12 +319,6 @@
         closeContextMenu();
         // 打开时触发刷新事件，重新加载最新的会话列表
         dispatch('refresh');
-        updateDropdownPosition();
-        setTimeout(() => {
-            document.addEventListener('click', closeOnOutsideClick);
-        }, 0);
-    } else {
-        document.removeEventListener('click', closeOnOutsideClick);
     }
 
     // 按钉住状态和更新时间排序（钉住的在前，然后按时间降序），并按搜索关键词过滤
@@ -532,10 +528,9 @@
 
     {#if isOpen}
         <div
-            bind:this={dropdownElement}
             class="session-manager__dropdown"
             use:floatingLayer
-            style="top: {dropdownTop}px; left: {dropdownLeft}px;"
+            use:manageSessionDropdown
         >
             <div class="session-manager__header">
                 <div class="session-manager__categories" role="group" aria-label={i18n('aiSidebarSessionHistory')}>
@@ -822,8 +817,10 @@
         border: 1px solid var(--b3-border-color);
         border-radius: 8px;
         box-shadow: var(--b3-dialog-shadow);
-        width: min(320px, calc(100vw - 16px));
+        box-sizing: border-box;
+        width: min(320px, calc(100% - 16px));
         max-height: 60vh;
+        overflow: hidden;
         display: flex;
         flex-direction: column;
         z-index: 10;
@@ -831,6 +828,9 @@
 
     .session-manager__header {
         display: flex;
+        flex: none;
+        flex-wrap: wrap;
+        gap: 4px 8px;
         align-items: center;
         justify-content: space-between;
         padding: 12px 16px;
@@ -860,12 +860,14 @@
 
     .session-manager__list {
         flex: 1;
+        min-height: 0;
         overflow-y: auto;
         padding: 8px;
     }
 
     .session-manager__search {
         display: flex;
+        flex: none;
         align-items: center;
         gap: 6px;
         padding: 8px 12px;
