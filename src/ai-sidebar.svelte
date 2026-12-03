@@ -10932,9 +10932,14 @@
                     continue;
                 }
 
-                // 处理消息内容（包括多模型响应）
+                // 多模型明细已包含对应回答，避免将同一段正文写入两次。
                 const content = getActualMessageContent(message);
-                markdown += content + '\n\n';
+                const isListedBelow = message.multiModelResponses?.some(
+                    response => response.content && getMessageText(response.content) === content
+                );
+                if (!isListedBelow) {
+                    markdown += content + '\n\n';
+                }
 
                 // 如果有多模型响应，添加所有模型的回答
                 if (message.multiModelResponses && message.multiModelResponses.length > 0) {
