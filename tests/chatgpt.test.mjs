@@ -423,10 +423,14 @@ test('仅登录绘图也能发现图片模型，同时登录聊天时合并目�
     await savedImages(f);
     const source = readFileSync(path.join(root, 'src/ai-chat.ts'), 'utf8');
     const ast = ts.createSourceFile('ai-chat.ts', source, ts.ScriptTarget.Latest, true);
-    const declaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'fetchModels').getText(ast);
+    const declarations = ['getDefaultChatInterface', 'fetchModels'].map(name => {
+        const node = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
+        assert.ok(node, `Missing function: ${name}`);
+        return node.getText(ast);
+    }).join('\n');
     const context = { exports: {}, getChatGPTClient: () => f.client(), getChatGPTImageClient: () => f.imageClient(),
         CHATGPT_IMAGE_MODEL: 'gpt-image-2.6-flare' };
-    vm.runInNewContext(ts.transpileModule(declaration, {
+    vm.runInNewContext(ts.transpileModule(declarations, {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText, context);
     const { fetchModels } = context.exports;
