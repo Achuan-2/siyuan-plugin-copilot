@@ -3,6 +3,7 @@
     import type { ProviderConfig, CustomProviderConfig } from '../defaultSettings';
     import type { ThinkingEffort } from '../thinking-effort';
     import { getSupportedThinkingEffortLevels, THINKING_EFFORT_LABELS } from '../thinking-effort';
+    import { floatingLayer, containsFloatingTarget } from '../utils/floatingLayer';
     import { i18n } from '../utils/i18n';
 
     export let providers: Record<string, any>;
@@ -54,14 +55,10 @@
     // DOM references for positioning
     let buttonEl: HTMLElement | null = null;
     let dropdownEl: HTMLElement | null = null;
-    let _resizeHandler: () => void;
 
     // 拖拽相关状态
     let draggedIndex: number | null = null;
     let dropIndicatorIndex: number | null = null;
-
-    // 追踪上一次的打开状态
-    let wasOpen = false;
 
     function getProviderList(): ProviderInfo[] {
         const list: ProviderInfo[] = [];
@@ -188,6 +185,8 @@
     }
 
     function toggleEnableMultiModel() {
+        if (chatMode === 'agent' || chatMode === 'draw') return;
+        enableMultiModel = !enableMultiModel;
         dispatch('toggleEnable', enableMultiModel);
     }
 
@@ -508,53 +507,44 @@
         return fullModelName;
     })();
 
-    function closeOnOutsideClick(event: MouseEvent) {
-        let target = event.target as HTMLElement;
-        let found = false;
-        while (target) {
-            if (target.classList && target.classList.contains('multi-model-selector')) {
-                found = true;
-                break;
-            }
-            target = target.parentElement;
-        }
-        if (!found) {
-            isOpen = false;
-        }
-    }
+    $: if (isOpen) modelSearchQuery = '';
 
-    // 监听打开状态，绑定点击关闭以及窗口尺寸变化以调整下拉位置/高度
-    $: if (isOpen) {
-        // 只在从关闭状态切换到打开状态时清空搜索关键词
-        if (!wasOpen) {
-            modelSearchQuery = '';
-            wasOpen = true;
+    function trackDropdown(node: HTMLElement) {
+        const overlay = (navigator as Navigator & {
+            windowControlsOverlay?: EventTarget & {
+                visible: boolean;
+                getTitlebarAreaRect(): DOMRect;
+            };
+        }).windowControlsOverlay;
+
+        function reposition() {
+            const titleBarBottom = overlay?.visible ? overlay.getTitlebarAreaRect().bottom : 0;
+            const toolbar = document.querySelector('#toolbar, .toolbar__window, .toolbar--settings');
+            const toolbarBottom = toolbar?.getBoundingClientRect().bottom ?? 0;
+            updateDropdownPosition(Math.max(0, titleBarBottom, toolbarBottom));
         }
-        setTimeout(() => {
-            document.addEventListener('click', closeOnOutsideClick);
-            // initial position update
-            updateDropdownPosition();
-            // attach resize handler
-            _resizeHandler = () => updateDropdownPosition();
-            window.addEventListener('resize', _resizeHandler);
-        }, 0);
-    } else {
-        wasOpen = false;
-        document.removeEventListener('click', closeOnOutsideClick);
-        if (_resizeHandler) window.removeEventListener('resize', _resizeHandler);
-        // clear inline styles when closed
-        if (dropdownEl) {
-            dropdownEl.style.maxHeight = '';
-            dropdownEl.style.top = '';
-            dropdownEl.style.bottom = '';
-            dropdownEl.style.left = '';
-            dropdownEl.style.right = '';
+
+        function closeOnOutsideClick(event: MouseEvent) {
+            if (!containsFloatingTarget(containerElement, event.target as Node)) isOpen = false;
         }
+
+        // 切换多模型时浮层会变宽，需按新宽度重新对齐。
+        const observer = new ResizeObserver(reposition);
+        observer.observe(node);
+        window.addEventListener('resize', reposition);
+        overlay?.addEventListener('geometrychange', reposition);
+        document.addEventListener('click', closeOnOutsideClick);
+        return {
+            destroy() {
+                observer.disconnect();
+                window.removeEventListener('resize', reposition);
+                overlay?.removeEventListener('geometrychange', reposition);
+                document.removeEventListener('click', closeOnOutsideClick);
+            },
+        };
     }
 
     onDestroy(() => {
-        document.removeEventListener('click', closeOnOutsideClick);
-        if (_resizeHandler) window.removeEventListener('resize', _resizeHandler);
         if (resizeObserver) {
             resizeObserver.disconnect();
         }
@@ -573,14 +563,14 @@
     });
 
     // 根据触发按钮位置，调整下拉在窗口中的定位和最大高度，避免溢出
-    function updateDropdownPosition() {
+    function updateDropdownPosition(topInset: number) {
         if (!buttonEl || !dropdownEl) return;
 
         const rect = buttonEl.getBoundingClientRect();
         const margin = 8; // 与窗口边缘保留的最小距离
 
-        const availableAbove = rect.top - margin;
-        const availableBelow = window.innerHeight - rect.bottom - margin;
+        const availableAbove = rect.top - topInset - 2 * margin;
+        const availableBelow = window.innerHeight - Math.max(rect.bottom, topInset) - 2 * margin;
 
         // 将下拉设为 fixed，方便根据视口定位
         dropdownEl.style.position = 'fixed';
@@ -613,14 +603,14 @@
         // 垂直方向：优先选择空间更大的一侧（下方或上方）
         if (availableBelow >= availableAbove) {
             // 在下方展开
-            dropdownEl.style.top = `${rect.bottom + margin}px`;
+            dropdownEl.style.top = `${Math.max(rect.bottom, topInset) + margin}px`;
             dropdownEl.style.bottom = 'auto';
-            dropdownEl.style.maxHeight = `${Math.max(80, availableBelow)}px`;
+            dropdownEl.style.maxHeight = `${Math.max(0, availableBelow)}px`;
         } else {
             // 在上方展开（靠近触发器上方）
             dropdownEl.style.bottom = `${window.innerHeight - rect.top + margin}px`;
             dropdownEl.style.top = 'auto';
-            dropdownEl.style.maxHeight = `${Math.max(80, availableAbove)}px`;
+            dropdownEl.style.maxHeight = `${Math.max(0, availableAbove)}px`;
         }
     }
 </script>
@@ -650,6 +640,8 @@
         <div
             class="multi-model-selector__dropdown"
             class:multi-model-selector__dropdown--multi={enableMultiModel}
+            use:floatingLayer
+            use:trackDropdown
             bind:this={dropdownEl}
         >
             <div class="multi-model-selector__header">
@@ -669,7 +661,7 @@
                         <input
                             type="checkbox"
                             class="b3-switch"
-                            bind:checked={enableMultiModel}
+                            checked={enableMultiModel}
                             on:change={toggleEnableMultiModel}
                             disabled={chatMode === 'agent' || chatMode === 'draw'}
                         />
@@ -981,6 +973,8 @@
         /* 使用 fixed，并通过脚本在打开时设置具体 top/bottom/left/right 与 max-height，
            保证在视口内展开且可滚动 */
         position: fixed;
+        box-sizing: border-box;
+        -webkit-app-region: no-drag;
         background: var(--b3-theme-background);
         border: 1px solid var(--b3-border-color);
         border-radius: 8px;
