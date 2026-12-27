@@ -7,7 +7,8 @@ import ts from 'typescript';
 const source = readFileSync(new URL('../src/ai-sidebar.svelte', import.meta.url), 'utf8')
     .match(/<script lang="ts">([\s\S]*?)<\/script>/)[1];
 const ast = ts.createSourceFile('sidebar.ts', source, ts.ScriptTarget.Latest, true);
-const functions = ['getMessageText', 'getActualMessageContent', 'confirmSaveToNote'];
+const functions = ['getMessageText', 'getActualMessageContent', 'confirmSaveToNote',
+    'openSaveToNoteDialog', 'closeSaveToNoteDialog', 'setOpenAfterSave'];
 const compiled = ts.transpileModule(ast.statements
     .filter(node => ts.isFunctionDeclaration(node) && functions.includes(node.name.text))
     .map(node => node.getText(ast)).join('\n'), {
@@ -18,7 +19,7 @@ async function exportNote(message, saveMessageIndex = null) {
     const documents = [];
     const context = {
         messages: [{ role: 'user', content: 'Question' }, { role: 'assistant', ...message }],
-        saveNotebookId: 'notebook', savePath: '/', saveDocumentName: 'Chat', saveMessageIndex,
+        saveNotebookId: 'notebook', savePath: '/', saveDocumentName: 'Chat', cloneSettings: structuredClone, openAfterSavePreferenceWrite: Promise.resolve(),
         openAfterSave: false, settings: {}, plugin: { saveSettings: async () => {} },
         toRelativePath: path => path, i18n: key => key + '\n\n',
         tf: (key, value) => key + ': ' + value + '\n\n',
@@ -27,6 +28,10 @@ async function exportNote(message, saveMessageIndex = null) {
         pushErrMsg: msg => assert.fail(msg),
     };
     vm.runInNewContext(compiled, context);
+    context.saveNoteSource = {
+        title: 'Chat',
+        messages: saveMessageIndex === null ? context.messages : [context.messages[saveMessageIndex]],
+    };
     await context.confirmSaveToNote();
     assert.equal(documents.length, 1);
     assert.deepEqual(documents[0].slice(0, 2), ['notebook', '/Chat']);
@@ -69,4 +74,50 @@ test('a distinct final reply and ordinary single-model text are still exported',
     assert.equal(answerCount(final, 'Alpha reply'), 1);
     const single = await exportNote({ content: 'Single reply' });
     assert.match(single, /## AI\n\nSingle reply/);
+});
+
+test('open-after-save survives cancellation, rapid toggles and a fresh sidebar', async () => {
+    let persisted = {};
+    const opened = [];
+    function sidebar() {
+        const context = {
+            settings: structuredClone(persisted), cloneSettings: structuredClone,
+            openAfterSavePreferenceWrite: Promise.resolve(),
+            sessions: [{ id: 'a', title: 'Chat' }], currentSessionId: 'a',
+            messages: [{ role: 'user', content: 'Question' }],
+            getFocusedBlockId: () => null, toRelativePath: path => path, saveNotebookId: '',
+            lsNotebooks: async () => ({ notebooks: [{ id: 'book' }] }),
+            plugin: { saveSettings: async settings => {
+                await Promise.resolve();
+                persisted = structuredClone(settings);
+                context.settings = structuredClone(persisted);
+            } },
+            createDocWithMd: async () => 'doc', openDocumentById: id => opened.push(id),
+            i18n: key => key, pushMsg: () => {}, pushErrMsg: msg => assert.fail(msg),
+        };
+        vm.runInNewContext(compiled, context);
+        return context;
+    }
+    const first = sidebar();
+    await first.openSaveToNoteDialog();
+    assert.equal(first.openAfterSave, true);
+    for (const value of [false, true, false]) first.setOpenAfterSave(value);
+    assert.equal(first.settings.exportOpenAfterSave, false);
+    first.closeSaveToNoteDialog();
+    await first.openSaveToNoteDialog();
+    assert.equal(first.openAfterSave, false);
+    assert.equal(persisted.exportOpenAfterSave, false);
+
+    const next = sidebar();
+    await next.openSaveToNoteDialog();
+    assert.equal(next.openAfterSave, false);
+    await next.confirmSaveToNote();
+    assert.equal(persisted.exportOpenAfterSave, false);
+    assert.equal(persisted.exportLastNotebook, 'book');
+    assert.deepEqual(opened, []);
+    await next.openSaveToNoteDialog();
+    next.setOpenAfterSave(true);
+    await next.confirmSaveToNote();
+    assert.equal(persisted.exportOpenAfterSave, true);
+    assert.deepEqual(opened, ['doc']);
 });

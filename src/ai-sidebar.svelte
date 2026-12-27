@@ -36,6 +36,7 @@
         sql,
         exportMdContent,
         openBlock,
+        openDocumentById,
         getBlockKramdown,
         getBlockByID,
         getFileBlob,
@@ -10713,6 +10714,7 @@
 
     function setOpenAfterSave(checked: boolean) {
         openAfterSave = checked;
+        settings.exportOpenAfterSave = checked;
         // 上次写入完成后再读取设置基线，快速切换时也会保存最后一次选择。
         openAfterSavePreferenceWrite = openAfterSavePreferenceWrite.then(async () => {
             const updatedSettings = cloneSettings(settings);
@@ -10965,10 +10967,13 @@
             const fullPath = `${sanitizedPath}/${docName}`.replace(/\/+/g, '/');
             const docId = await createDocWithMd(saveNotebookId, fullPath, markdown);
 
-            // 记住上次选择
-            settings.exportLastPath = savePath;
-            settings.exportLastNotebook = saveNotebookId;
-            await plugin.saveSettings(settings);
+            // 等待开关写入完成，再用最新配置保存本次导出选项。
+            await openAfterSavePreferenceWrite;
+            const updatedSettings = cloneSettings(settings);
+            updatedSettings.exportLastPath = savePath;
+            updatedSettings.exportLastNotebook = saveNotebookId;
+            updatedSettings.exportOpenAfterSave = shouldOpenNote;
+            await plugin.saveSettings(updatedSettings);
 
             pushMsg(i18n('aiSidebarSuccessSaveToNoteSuccess'));
             closeSaveToNoteDialog();
@@ -10976,7 +10981,7 @@
             // 如果选择了保存后打开笔记，则打开文档
             if (shouldOpenNote && docId) {
                 try {
-                    await openBlock(docId);
+                    await openDocumentById(docId);
                 } catch (error) {
                     console.error('Open document error:', error);
                     pushErrMsg(i18n('aiSidebarErrorsOpenDocumentFailed'));

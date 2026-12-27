@@ -152,8 +152,11 @@ export async function createDocWithMd(notebook: NotebookId, path: string, markdo
         path: path,
         markdown: markdown,
     };
-    let url = '/api/filetree/createDocWithMd';
-    return request(url, data);
+    const response = await fetchSyncPost('/api/filetree/createDocWithMd', data);
+    if (response.code !== 0 || typeof response.data !== 'string' || !response.data) {
+        throw new Error(response.msg || 'createDocWithMd: missing document ID');
+    }
+    return response.data;
 }
 
 
@@ -434,40 +437,34 @@ export async function openBlock(blockId: string) {
     if (!block) {
         throw new Error(i18n('commonBlockMissing'));
     }
-    // 判断是否是移动端
-    const isMobile = getFrontend().endsWith('mobile');
-    if (isMobile) {
-        // 如果是mobile，直接打开块
-        openMobileFileById(window.siyuan.ws.app, blockId);
+    await openById(blockId, block.type === 'd');
+}
+
+// 新建文档可能尚未进入 SQL 索引，直接使用创建接口返回的文档 ID。
+export function openDocumentById(docId: DocumentId) {
+    return openById(docId, true);
+}
+
+async function openById(id: string, isDocument: boolean) {
+    const app = window.siyuan.ws.app;
+    if (getFrontend().endsWith('mobile')) {
+        await openMobileFileById(app, id);
         return;
     }
-    // 判断块的类型
-    const isDoc = block.type === 'd';
-    if (isDoc) {
-        openTab({
-            app: window.siyuan.ws.app,
-            doc: {
-                id: blockId,
-                action: ["cb-get-focus", "cb-get-scroll"]
-            },
-            keepCursor: false,
-            removeCurrentTab: false,
-            openNewTab: true
-        });
-    } else {
-        openTab({
-            app: window.siyuan.ws.app,
-            doc: {
-                id: blockId,
-                action: ["cb-get-focus", "cb-get-context", "cb-get-hl"]
-            },
-            keepCursor: false,
-            removeCurrentTab: false,
-            openNewTab: true
-        });
-
-    }
+    await openTab({
+        app,
+        doc: {
+            id,
+            action: isDocument
+                ? ["cb-get-focus", "cb-get-scroll"]
+                : ["cb-get-focus", "cb-get-context", "cb-get-hl"]
+        },
+        keepCursor: false,
+        removeCurrentTab: false,
+        openNewTab: true
+    });
 }
+
 // **************************************** Template ****************************************
 
 export async function render(id: DocumentId, path: string): Promise<IResGetTemplates> {
