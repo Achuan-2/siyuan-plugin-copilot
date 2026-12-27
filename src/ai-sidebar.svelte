@@ -2188,7 +2188,7 @@
     let currentDocNotebookId = ''; // 当前文档所在笔记本ID
     let hasDefaultPath = false; // 是否有全局默认路径
     let saveDialogNotebooks: any[] = []; // 保存对话框中的笔记本列表
-    let saveMessageIndex: number | null = null; // 要保存的单个消息索引（null表示保存整个会话）
+    let saveNoteSource: { title: string; messages: Message[] } | null = null;
     let openAfterSave = true; // 保存后是否打开笔记
     let openAfterSavePreferenceWrite = Promise.resolve();
 
@@ -9971,8 +9971,8 @@
         }
     }
 
-    function generateSessionTitle(): string {
-        const userMessages = messages.filter(m => m.role === 'user');
+    function generateSessionTitle(source: Message[] = messages): string {
+        const userMessages = source.filter(m => m.role === 'user');
         if (userMessages.length > 0) {
             const firstMessage = getMessageText(userMessages[0].content);
             return firstMessage.length > 30 ? firstMessage.substring(0, 30) + '...' : firstMessage;
@@ -10567,27 +10567,7 @@
                 pushErrMsg(i18n('aiSidebarSessionFileMissing'));
                 return;
             }
-            const sessionMessages = sessionData?.messages || [];
-
-            if (sessionMessages.length === 0) {
-                pushErrMsg(i18n('aiSidebarErrorsEmptySession'));
-                return;
-            }
-
-            // 临时保存当前消息
-            const originalMessages = messages;
-            const originalSessionId = currentSessionId;
-
-            // 临时设置会话消息
-            messages = sessionMessages;
-            currentSessionId = sessionId;
-
-            // 打开保存对话框（传入 null 表示保存整个会话）
-            await openSaveToNoteDialog(null);
-
-            // 恢复原来的消息和会话ID
-            messages = originalMessages;
-            currentSessionId = originalSessionId;
+            await openSaveToNoteDialog(null, sessionData.messages || [], sessionId);
         } catch (error) {
             console.error('Save session to note error:', error);
             pushErrMsg(i18n('aiSidebarSessionLoadError') + error.message);
@@ -10615,14 +10595,23 @@
     }
 
     // 保存到笔记相关函数
-    async function openSaveToNoteDialog(messageIndex: number | null = null) {
-        if (messages.length === 0) {
+    async function openSaveToNoteDialog(
+        messageIndex: number | null = null,
+        sourceMessages: Message[] = messages,
+        sessionId: string = currentSessionId
+    ) {
+        if (!sourceMessages.length) {
             pushErrMsg(i18n('aiSidebarErrorsEmptySession'));
             return;
         }
 
-        // 保存消息索引
-        saveMessageIndex = messageIndex;
+        // 确认保存时仍使用打开弹窗时选中的会话或单条消息。
+        const source = {
+            title: sessions.find(s => s.id === sessionId)?.title || generateSessionTitle(sourceMessages),
+            messages: messageIndex === null
+                ? sourceMessages.filter(m => m?.role === 'user' || m?.role === 'assistant')
+                : sourceMessages.slice(messageIndex, messageIndex + 1)
+        };
 
         // 初始化对话框数据
         saveDocumentName = '';
@@ -10718,6 +10707,7 @@
 
         await openAfterSavePreferenceWrite;
         openAfterSave = settings.exportOpenAfterSave ?? true;
+        saveNoteSource = source;
         isSaveToNoteDialogOpen = true;
     }
 
@@ -10734,6 +10724,7 @@
     }
 
     function closeSaveToNoteDialog() {
+        saveNoteSource = null;
         isSaveToNoteDialogOpen = false;
     }
 
@@ -10891,33 +10882,10 @@
 
         const shouldOpenNote = openAfterSave;
         try {
-            // 生成文档名称
-            let docName = saveDocumentName.trim();
-            if (!docName) {
-                // 优先使用当前会话的标题
-                const currentSession = sessions.find(s => s.id === currentSessionId);
-                if (currentSession) {
-                    docName = currentSession.title;
-                } else {
-                    // 如果没有会话，才使用默认生成方法
-                    docName = generateSessionTitle();
-                }
-            }
-
-            // 生成 Markdown 内容（不需要一级标题，思源会自动使用文档名作为标题）
+            if (!saveNoteSource) return;
+            const docName = saveDocumentName.trim() || saveNoteSource.title;
+            const messagesToSave = saveNoteSource.messages;
             let markdown = '';
-
-            // 确定要保存的消息
-            const messagesToSave =
-                saveMessageIndex !== null
-                    ? [messages[saveMessageIndex]].filter(m => m !== undefined && m !== null)
-                    : messages.filter(
-                          m =>
-                              m &&
-                              m !== null &&
-                              m !== undefined &&
-                              (m.role === 'user' || m.role === 'assistant')
-                      );
 
             for (const message of messagesToSave) {
                 if (!message || !message.role) {
